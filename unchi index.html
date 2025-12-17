@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WEBM一括MP4変換ツール</title>
+    <script src="https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
+    <style>
+        body { font-family: sans-serif; background: #1a1a1a; color: white; padding: 20px; max-width: 600px; margin: auto; }
+        .card { background: #333; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.3); }
+        h1 { font-size: 1.2rem; text-align: center; color: #00d2ff; }
+        input[type="file"] { display: none; }
+        .file-label { display: block; background: #444; border: 2px dashed #666; padding: 20px; text-align: center; cursor: pointer; border-radius: 8px; margin-bottom: 20px; }
+        .file-label:hover { background: #555; }
+        button { width: 100%; padding: 12px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; margin-bottom: 10px; }
+        #btnConvert { background: #28a745; color: white; }
+        #btnConvert:disabled { background: #555; cursor: not-allowed; }
+        #status { font-size: 0.9rem; color: #00d2ff; text-align: center; margin: 10px 0; min-height: 1.2em; }
+        #fileList { font-size: 0.8rem; list-style: none; padding: 0; }
+        .file-item { display: flex; justify-content: space-between; background: #222; padding: 8px; margin-bottom: 5px; border-radius: 4px; }
+        .status-done { color: #28a745; }
+    </style>
+</head>
+<body>
+
+<div class="card">
+    <h1>WEBM一括MP4変換</h1>
+    
+    <label class="file-label" id="dropArea">
+        ここをタップしてWEBMファイルを選択<br>(複数選択可)
+        <input type="file" id="inpFiles" accept="video/webm" multiple>
+    </label>
+
+    <ul id="fileList"></ul>
+
+    <div id="status">エンジン読み込み中...</div>
+    
+    <button id="btnConvert" disabled>MP4に一括変換を開始</button>
+</div>
+
+<script>
+    const { createFFmpeg, fetchFile } = FFmpeg;
+    const ffmpeg = createFFmpeg({ log: true });
+    
+    const inpFiles = document.getElementById('inpFiles');
+    const btnConvert = document.getElementById('btnConvert');
+    const status = document.getElementById('status');
+    const fileList = document.getElementById('fileList');
+    
+    let selectedFiles = [];
+
+    // 初期化
+    (async () => {
+        try {
+            await ffmpeg.load();
+            status.innerText = "準備完了";
+        } catch (e) {
+            status.innerText = "エラー: サーバー環境で実行してください";
+        }
+    })();
+
+    inpFiles.onchange = (e) => {
+        selectedFiles = Array.from(e.target.files);
+        fileList.innerHTML = "";
+        selectedFiles.forEach(file => {
+            const li = document.createElement('li');
+            li.className = "file-item";
+            li.innerHTML = `<span>${file.name}</span><span id="st-${file.name}">待機中</span>`;
+            fileList.appendChild(li);
+        });
+        if (selectedFiles.length > 0) btnConvert.disabled = false;
+    };
+
+    btnConvert.onclick = async () => {
+        btnConvert.disabled = true;
+        
+        for (let file of selectedFiles) {
+            const stEl = document.getElementById(`st-${file.name}`);
+            stEl.innerText = "変換中...";
+            status.innerText = `${file.name} を変換中...`;
+
+            try {
+                // 仮想ファイルシステムに書き込み
+                const inputName = 'input.webm';
+                const outputName = file.name.replace('.webm', '.mp4');
+                
+                ffmpeg.FS('writeFile', inputName, await fetchFile(file));
+
+                // 変換実行 (iPhone対応設定)
+                await ffmpeg.run(
+                    '-i', inputName, 
+                    '-c:v', 'libx264', 
+                    '-pix_fmt', 'yuv420p', 
+                    '-preset', 'ultrafast', 
+                    outputName
+                );
+
+                // 読み出しとダウンロード
+                const data = ffmpeg.FS('readFile', outputName);
+                const blob = new Blob([data.buffer], { type: 'video/mp4' });
+                const url = URL.createObjectURL(blob);
+                
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = outputName;
+                a.click();
+
+                stEl.innerText = "完了";
+                stEl.className = "status-done";
+                
+                // メモリ解放
+                ffmpeg.FS('unlink', inputName);
+                ffmpeg.FS('unlink', outputName);
+            } catch (err) {
+                stEl.innerText = "失敗";
+                console.error(err);
+            }
+        }
+        
+        status.innerText = "全ファイルの変換が終了しました";
+        btnConvert.disabled = false;
+    };
+</script>
+</body>
+</html>
